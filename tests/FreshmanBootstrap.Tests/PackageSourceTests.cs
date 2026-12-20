@@ -1,3 +1,5 @@
+using FreshmanBootstrap.Core.Abstractions;
+using FreshmanBootstrap.Core.Models;
 using FreshmanBootstrap.Core.Services.PackageSources;
 
 namespace FreshmanBootstrap.Tests;
@@ -18,15 +20,34 @@ public class PackageSourceTests
         """;
 
     private const string PowerShellReleaseJson = """
-        {
-          "draft": false,
-          "prerelease": false,
-          "tag_name": "v7.6.6",
-          "assets": [
-            {"name": "PowerShell-7.6.6-win-arm64.msi", "browser_download_url": "https://example.com/arm64.msi"},
-            {"name": "PowerShell-7.6.6-win-x64.msi", "browser_download_url": "https://example.com/x64.msi", "digest": "sha256:beef"}
-          ]
-        }
+        [
+          {
+            "draft": false,
+            "prerelease": false,
+            "tag_name": "v7.7.1",
+            "assets": [
+              {"name": "PowerShell-7.7.1-win-x64.zip", "browser_download_url": "https://example.com/x64.zip"},
+              {"name": "PowerShell-7.7.1.msixbundle", "browser_download_url": "https://example.com/bundle.msixbundle"}
+            ]
+          },
+          {
+            "draft": false,
+            "prerelease": false,
+            "tag_name": "v7.6.11",
+            "assets": [
+              {"name": "PowerShell-7.6.11-win-arm64.msi", "browser_download_url": "https://example.com/arm64.msi"},
+              {"name": "PowerShell-7.6.11-win-x64.msi", "browser_download_url": "https://example.com/x64.msi", "digest": "sha256:beef"}
+            ]
+          },
+          {
+            "draft": false,
+            "prerelease": false,
+            "tag_name": "v7.6.10",
+            "assets": [
+              {"name": "PowerShell-7.6.10-win-x64.msi", "browser_download_url": "https://example.com/old.msi"}
+            ]
+          }
+        ]
         """;
 
     private const string VSCodeUpdateJson = """
@@ -68,14 +89,118 @@ public class PackageSourceTests
     }
 
     [Fact]
-    public void PowerShellRelease_PicksWinX64Msi()
+    public void PowerShellReleases_PicksNewest76WinX64Msi()
     {
-        var package = PowerShellPackageSource.ParseLatestRelease(PowerShellReleaseJson);
+        var package = PowerShellPackageSource.ParseReleasePage(PowerShellReleaseJson);
 
         Assert.NotNull(package);
-        Assert.Equal("7.6.6", package!.Version);
-        Assert.Equal("PowerShell-7.6.6-win-x64.msi", package.FileName);
+        Assert.Equal("7.6.11", package!.Version);
+        Assert.Equal("PowerShell-7.6.11-win-x64.msi", package.FileName);
+        Assert.Equal("https://example.com/x64.msi", package.Url);
         Assert.Equal("beef", package.Sha256);
+    }
+
+    [Fact]
+    public void PowerShellReleases_SkipsPrereleases()
+    {
+        const string json = """
+            [
+              {
+                "draft": false,
+                "prerelease": true,
+                "tag_name": "v7.6.12-rc.1",
+                "assets": [
+                  {"name": "PowerShell-7.6.12-win-x64.msi", "browser_download_url": "https://example.com/rc.msi"}
+                ]
+              },
+              {
+                "draft": false,
+                "prerelease": false,
+                "tag_name": "v7.6.11",
+                "assets": [
+                  {"name": "PowerShell-7.6.11-win-x64.msi", "browser_download_url": "https://example.com/x64.msi"}
+                ]
+              }
+            ]
+            """;
+
+        var package = PowerShellPackageSource.ParseReleasePage(json);
+
+        Assert.Equal("7.6.11", package!.Version);
+    }
+
+    [Fact]
+    public void PowerShellReleases_ReturnsNull_WhenNo76MsiExists()
+    {
+        const string json = """
+            [
+              {
+                "draft": false,
+                "prerelease": false,
+                "tag_name": "v7.7.1",
+                "assets": [
+                  {"name": "PowerShell-7.7.1-win-x64.zip", "browser_download_url": "https://example.com/x64.zip"}
+                ]
+              }
+            ]
+            """;
+
+        Assert.Null(PowerShellPackageSource.ParseReleasePage(json));
+    }
+
+    [Fact]
+    public async Task PowerShellResolve_FallsBackToPinnedVersion_AfterScanningThreePages()
+    {
+        var client = new StubDownloadClient(_ => "[]");
+
+        var package = await new PowerShellPackageSource().ResolveAsync(client);
+
+        Assert.Equal(3, client.RequestedUrls.Count);
+        Assert.Contains("page=1", client.RequestedUrls[0]);
+        Assert.Contains("page=3", client.RequestedUrls[2]);
+        Assert.Equal("7.6.11", package!.Version);
+        Assert.Equal("PowerShell-7.6.11-win-x64.msi", package.FileName);
+        Assert.Equal(
+            "https://github.com/PowerShell/PowerShell/releases/download/v7.6.11/PowerShell-7.6.11-win-x64.msi",
+            package.Url);
+        Assert.Equal("630c66f5d33cc658b30a3d1df597da9a02324a8704f4a912d20a99a09ab9db87", package.Sha256);
+    }
+
+    [Fact]
+    public async Task PowerShellResolve_FallsBackToPinnedVersion_WhenReleaseListIsUnavailable()
+    {
+        var client = new StubDownloadClient(_ => throw new HttpRequestException("rate limited"));
+
+        var package = await new PowerShellPackageSource().ResolveAsync(client);
+
+        Assert.Equal("7.6.11", package!.Version);
+    }
+
+    private sealed class StubDownloadClient : IDownloadClient
+    {
+        private readonly Func<string, string> _respond;
+
+        public StubDownloadClient(Func<string, string> respond)
+        {
+            _respond = respond;
+        }
+
+        public List<string> RequestedUrls { get; } = new();
+
+        public Task<string> GetStringAsync(string url, CancellationToken cancellationToken = default)
+        {
+            RequestedUrls.Add(url);
+            return Task.FromResult(_respond(url));
+        }
+
+        public Task DownloadFileAsync(
+            string url,
+            string destinationPath,
+            IProgress<double>? progress = null,
+            CancellationToken cancellationToken = default)
+        {
+            throw new NotSupportedException();
+        }
     }
 
     [Fact]

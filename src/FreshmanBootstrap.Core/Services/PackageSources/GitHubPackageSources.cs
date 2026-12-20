@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using FreshmanBootstrap.Core.Abstractions;
 using FreshmanBootstrap.Core.Models;
+using Serilog;
 
 namespace FreshmanBootstrap.Core.Services.PackageSources;
 
@@ -10,14 +11,52 @@ internal static class GitHubReleaseParser
     public static ResolvedPackage? FindAsset(string json, string softwareId, string assetPattern)
     {
         using var document = JsonDocument.Parse(json);
-        var root = document.RootElement;
+        return FindAsset(document.RootElement, softwareId, new Regex(assetPattern, RegexOptions.IgnoreCase));
+    }
 
-        if (!root.TryGetProperty("assets", out var assets))
+    /// <summary>
+    /// Returns the first matching asset across a release list, skipping drafts and prereleases.
+    /// </summary>
+    public static ResolvedPackage? FindAssetInReleases(string json, string softwareId, string assetPattern)
+    {
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Array)
         {
             return null;
         }
 
         var regex = new Regex(assetPattern, RegexOptions.IgnoreCase);
+        foreach (var release in root.EnumerateArray())
+        {
+            if (IsHidden(release))
+            {
+                continue;
+            }
+
+            var package = FindAsset(release, softwareId, regex);
+            if (package is not null)
+            {
+                return package;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsHidden(JsonElement release)
+    {
+        return (release.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True)
+            || (release.TryGetProperty("prerelease", out var prerelease) && prerelease.ValueKind == JsonValueKind.True);
+    }
+
+    private static ResolvedPackage? FindAsset(JsonElement release, string softwareId, Regex regex)
+    {
+        if (!release.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
         foreach (var asset in assets.EnumerateArray())
         {
             if (!asset.TryGetProperty("name", out var nameElement))
@@ -101,24 +140,69 @@ public sealed class GitPackageSource : IPackageSource
 
 public sealed class PowerShellPackageSource : IPackageSource
 {
+    // PowerShell 7.7 and later no longer publish win-x64.msi assets, so the 7.6 line is the newest
+    // one that can be installed silently with msiexec.
+    private const string AssetPattern = @"^PowerShell-(?<version>7\.6(?:\.\d+)*)-win-x64\.msi$";
+    private const string ReleasesUrl = "https://api.github.com/repos/PowerShell/PowerShell/releases";
+    private const int MaxReleasePages = 3;
+    private const int ReleasesPerPage = 100;
+    private const string FallbackVersion = "7.6.11";
+    private const string FallbackSha256 = "630c66f5d33cc658b30a3d1df597da9a02324a8704f4a912d20a99a09ab9db87";
+
+    private readonly ILogger _logger;
+
+    public PowerShellPackageSource(ILogger? logger = null)
+    {
+        _logger = logger ?? Log.Logger;
+    }
+
     public string SoftwareId => Software.SoftwareIds.PowerShell;
 
     public string DisplayName => Strings.Software.PowerShellName;
 
     public async Task<ResolvedPackage?> ResolveAsync(IDownloadClient client, CancellationToken cancellationToken = default)
     {
-        var json = await client.GetStringAsync(
-            "https://api.github.com/repos/PowerShell/PowerShell/releases/latest",
-            cancellationToken);
+        try
+        {
+            for (var page = 1; page <= MaxReleasePages; page++)
+            {
+                var json = await client.GetStringAsync(
+                    $"{ReleasesUrl}?per_page={ReleasesPerPage}&page={page}",
+                    cancellationToken);
 
-        return ParseLatestRelease(json);
+                var package = ParseReleasePage(json);
+                if (package is not null)
+                {
+                    return package;
+                }
+            }
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _logger.Warning(Strings.Prepare.PowerShellScanFailed, exception.Message);
+            return CreateFallbackPackage();
+        }
+
+        _logger.Warning(Strings.Prepare.PowerShellFallback, FallbackVersion);
+        return CreateFallbackPackage();
     }
 
-    public static ResolvedPackage? ParseLatestRelease(string json)
+    public static ResolvedPackage? ParseReleasePage(string json)
     {
-        return GitHubReleaseParser.FindAsset(
+        return GitHubReleaseParser.FindAssetInReleases(
             json,
             Software.SoftwareIds.PowerShell,
-            @"^PowerShell-(?<version>\d+(?:\.\d+)*)-win-x64\.msi$");
+            AssetPattern);
+    }
+
+    private static ResolvedPackage CreateFallbackPackage()
+    {
+        var fileName = $"PowerShell-{FallbackVersion}-win-x64.msi";
+        return new ResolvedPackage(
+            Software.SoftwareIds.PowerShell,
+            FallbackVersion,
+            fileName,
+            $"https://github.com/PowerShell/PowerShell/releases/download/v{FallbackVersion}/{fileName}",
+            FallbackSha256);
     }
 }

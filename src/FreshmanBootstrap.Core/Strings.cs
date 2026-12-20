@@ -85,7 +85,7 @@ public static class Strings
     {
         public const string GitName = "Git";
         public const string GitDescription = "版本控制工具";
-        public const string PowerShellName = "PowerShell 7+";
+        public const string PowerShellName = "PowerShell 7.6";
         public const string PowerShellDescription = "跨平台命令行与脚本环境";
         public const string VSCodeName = "VS Code";
         public const string VSCodeDescription = "集成开发环境";
@@ -129,5 +129,7 @@ public static class Strings
         public const string HashMismatch = "{0} 的校验值不匹配。";
         public const string CacheInvalid = "缓存文件校验不通过，重新下载：{0}";
         public const string ForceRefresh = "已指定 --fresh，强制重新下载：{0}";
+        public const string PowerShellScanFailed = "查询 PowerShell 发布列表失败：{0}";
+        public const string PowerShellFallback = "未在发布列表中找到 PowerShell 7.6 的 win-x64.msi，回落到固定版本 {0}。";
     }
 }

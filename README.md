@@ -8,7 +8,7 @@ Freshman Bootstrap 是面向 Windows 新手开发者和新生的开发环境配�
 ## 计划支持 <sub>Planned</sub>
 
 - Windows 10/11 x64；首版要求登录账户本身具有管理员权限，程序启动时请求提权。
-- 内置 Git、PowerShell 7+、VS Code、Python 3 和 Node.js 22+ 的安装包。
+- 内置 Git、PowerShell 7.6、VS Code、Python 3 和 Node.js 22+ 的安装包。
 - 检测现有安装情况，并按需逐项进行安装、小版本升级或修复环境配置。
 - 通过 Inno Setup 打包为单个安装文件；正式版计划由 GitHub Actions 定期构建发布。
 

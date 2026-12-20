@@ -76,6 +76,7 @@ public partial class App : Application
         Directory.CreateDirectory(AppPaths.LogDirectory);
         Log.Logger = new LoggerConfiguration()
             .MinimumLevel.Debug()
+            .WriteTo.Console()
             .WriteTo.File(
                 Path.Combine(AppPaths.LogDirectory, "freshman-.log"),
                 rollingInterval: RollingInterval.Day,

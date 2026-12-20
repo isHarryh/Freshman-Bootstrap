@@ -25,7 +25,7 @@ public sealed class PrepareCommand
         _sources = sources ?? new IPackageSource[]
         {
             new GitPackageSource(),
-            new PowerShellPackageSource(),
+            new PowerShellPackageSource(logger),
             new VSCodePackageSource(),
             new PythonPackageSource(),
             new NodeJsPackageSource(),
